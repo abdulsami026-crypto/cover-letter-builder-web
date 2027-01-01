@@ -559,9 +559,10 @@ section{padding:64px 0;scroll-margin-top:90px}.sec-head{text-align:left;max-widt
           <div class="sheet-bar">
             <span class="wc" id="wordCount"></span>
             <button class="btn btn-ghost btn-sm" id="copyBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Copy letter</button>
-            <button class="btn btn-primary btn-sm" id="dlPdfBtn" type="button" title="Download a plain, text-based PDF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></svg> Download PDF</button>
+            <button class="btn btn-primary btn-sm" id="dlPdfBtn" type="button" title="Download a plain, text-based PDF" aria-describedby="pdfExportHint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></svg> <span id="pdfBtnLabel">Download PDF</span></button>
             <button class="btn btn-ghost btn-sm" id="printBtn" type="button">Print design / PDF</button>
             <button class="btn btn-ghost btn-sm" id="dlDocxBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg> Word (.docx)</button>
+            <p id="pdfExportHint" role="status" hidden style="flex-basis:100%;margin:0;font-size:13px;color:#364152">For this letter, use your browser’s print dialog to save a PDF that preserves the characters. You can also download Word (.docx). Check the saved file before sending.</p>
           </div>
         </div>
       </div>
@@ -606,7 +607,7 @@ section{padding:64px 0;scroll-margin-top:90px}.sec-head{text-align:left;max-widt
         <div class="feature">
           <div class="ic amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 11v7M9.5 15.5 12 18l2.5-2.5"/></svg></div>
           <h3>PDF &amp; Word export</h3>
-          <p>Download a simple A4 PDF or editable Word file, or print the selected preview design.</p>
+          <p>Download a simple A4 PDF or editable Word file, or print the selected preview design. The plain PDF supports Western European characters. For other writing systems, the PDF button opens browser printing; Word is also available. Check the saved file before sending.</p>
         </div>
         <div class="feature">
           <div class="ic rose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><path d="m9 11.5 2 2 4-4.5"/></svg></div>
@@ -782,6 +783,7 @@ section{padding:64px 0;scroll-margin-top:90px}.sec-head{text-align:left;max-widt
     sheet.className = "sheet " + state.tpl;
     var words = letterText().split(/\s+/).filter(Boolean).length;
     $("wordCount").textContent = words + " words · reads in about " + Math.max(1, Math.round(words/200)) + " min";
+    updatePdfRoute();
   }
 
   ["fName","fContact","fRole","fCompany","fManager","fYears","fWin","fWhy"].forEach(function(id){
@@ -910,10 +912,37 @@ section{padding:64px 0;scroll-margin-top:90px}.sec-head{text-align:left;max-widt
   }
 
   /* PDF — minimal A4 writer (Helvetica, wrapped, paginated) */
+  // The direct writer uses standard Helvetica with Windows-1252 encoding.
+  // Keep representable names verbatim; refuse unsupported scripts instead of deleting characters.
+  var winAnsi = "€\u0000‚ƒ„…†‡ˆ‰Š‹Œ\u0000Ž\u0000\u0000‘’“”•–—˜™š›œ\u0000žŸ";
   function pdfSafe(s){
-    return s.replace(/—/g,"--").replace(/·/g,"-").replace(/[‘’]/g,"'").replace(/[“”]/g,'"')
-            .replace(/…/g,"...").replace(/[^\x20-\x7E]/g,"")
-            .replace(/\\/g,"\\\\").replace(/\(/g,"\\(").replace(/\)/g,"\\)");
+    var out = "";
+    for (var ch of s){
+      var cp = ch.codePointAt(0), byte = cp;
+      if (!(cp >= 0x20 && cp <= 0x7E) && !(cp >= 0xA0 && cp <= 0xFF)){
+        var pos = winAnsi.indexOf(ch);
+        if (pos < 0 || cp === 0) {
+          var err = new Error("Unsupported character in direct PDF");
+          err.code = "PDF_UNSUPPORTED_TEXT";
+          throw err;
+        }
+        byte = 0x80 + pos;
+      }
+      if (byte >= 0x80) out += "\\" + byte.toString(8).padStart(3,"0");
+      else if (ch === "\\" || ch === "(" || ch === ")") out += "\\" + ch;
+      else out += ch;
+    }
+    return out;
+  }
+  function requiresPrintPdf(text){
+    try { text.split("\n").forEach(pdfSafe); return false; }
+    catch (err) { if (err.code === "PDF_UNSUPPORTED_TEXT") return true; throw err; }
+  }
+  function updatePdfRoute(){
+    var needsPrint = requiresPrintPdf(letterText());
+    $("pdfBtnLabel").textContent = needsPrint ? "Save PDF via print" : "Download PDF";
+    $("dlPdfBtn").title = needsPrint ? "Open browser print dialog for this letter" : "Download a plain, text-based PDF";
+    $("pdfExportHint").hidden = !needsPrint;
   }
   var measureCtx = document.createElement("canvas").getContext("2d");
   function wrapLine(text, fontCss, maxW){
@@ -929,6 +958,7 @@ section{padding:64px 0;scroll-margin-top:90px}.sec-head{text-align:left;max-widt
   }
   function makePdf(){
     var raw = letterText().split("\n");
+    raw.forEach(pdfSafe); // validate before wrapping or producing any output
     var pageW = 595.28, pageH = 841.89, mL = 56, mR = 56, top = 64, bottom = 56;
     var maxW = pageW - mL - mR;
     var styled = [];
@@ -955,8 +985,8 @@ section{padding:64px 0;scroll-margin-top:90px}.sec-head{text-align:left;max-widt
     objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
     var kids = pages.map(function(_, i){ return (5 + i * 2) + " 0 R"; }).join(" ");
     objs[2] = "<< /Type /Pages /Kids [" + kids + "] /Count " + pages.length + " >>";
-    objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
-    objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>";
+    objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
     pages.forEach(function(content, i){
       var pNum = 5 + i * 2, cNum = 6 + i * 2;
       objs[pNum] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + pageW + " " + pageH + "] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + cNum + " 0 R >>";
@@ -1043,8 +1073,20 @@ section{padding:64px 0;scroll-margin-top:90px}.sec-head{text-align:left;max-widt
 
   $("printBtn").addEventListener("click", function(){ window.print(); });
   $("dlPdfBtn").addEventListener("click", function(){
-    saveBlob(makePdf(), fileBase() + ".pdf");
-    toast("PDF downloaded — print-ready A4 with margins set.");
+    try {
+      saveBlob(makePdf(), fileBase() + ".pdf");
+      toast("PDF downloaded — print-ready A4 with margins set.");
+    } catch (err) {
+      if (err.code === "PDF_UNSUPPORTED_TEXT") {
+        updatePdfRoute();
+        try { window.print(); }
+        catch (printErr) {
+          toast("Print is unavailable here. Download Word (.docx) to preserve the text.", 8500);
+        }
+      } else {
+        toast("PDF generation failed. Try Word (.docx) or Print design / PDF.", 6500);
+      }
+    }
   });
   $("dlDocxBtn").addEventListener("click", function(){
     saveBlob(makeDocx(), fileBase() + ".docx");
